@@ -20,7 +20,7 @@ captured request (system + tools + messages)   ← byte-identical, cache hit
         ↓
 one short, mostly-cached model call
         ↓
-SSE → composer dock → Tab fills the draft
+SSE → inline ghost in the empty composer → Tab fills the draft
 ```
 
 - **Freeze the request.** A `llm/stream` listener snapshots the exact `messages`, `system`,
@@ -82,9 +82,12 @@ Full access. Refresh the page once after installation so the browser half picks 
 
 ## Usage
 
-- Finish a turn and look below the composer: `Tab  <predicted message>`.
-- Press **Tab** while the draft is empty and the editor is focused to fill it.
-- Or click the predicted text; `×` dismisses it.
+- Finish a turn and look at the empty composer: the prediction appears as light-gray ghost text
+  inside the input, aligned with the host placeholder.
+- Press **Tab** while the draft is empty and the editor is focused to insert it as a normal draft
+  edit; review it and send it yourself.
+- The ghost disappears as soon as you type; it only shows on an empty draft while the session is
+  idle.
 - Only the session currently open in the page is predicted. Switching sessions moves the
   subscription; closing the page cancels an in-flight prediction.
 
@@ -106,21 +109,23 @@ route rejects it.
 
 ## Limitations
 
-- The suggestion is a compact bar in `conversation.composer.dock` below the composer, not inline
-  ghost text inside the editor. A plugin cannot write into the host's Lexical editor without
-  taking it over.
+- The ghost is an absolutely positioned overlay aligned to the host's own placeholder, not a real
+  node inside the Lexical editor. It is text-only and disappears as soon as the draft is
+  non-empty; the actual message is inserted through the documented `InputActions.insertText()`
+  when you press Tab.
 - The win depends on provider prompt caching. The numbers above are from DeepSeek's cached
   Anthropic-compatible route.
 - Each turn costs one extra, mostly-cached request. Nothing is generated when no page is viewing
   the session.
-- Tool-call cancellation is verified, but the final Tab keystroke could not be visually verified
-  in the development environment (no browser control). Slot registration, SSE delivery, and the
-  documented `InputActions` contract were verified.
-- The suggestion is a hint, not an auto-send: review it before submitting.
+- Tool-call cancellation and the inline ghost were verified manually in the development
+  environment; the final Tab keystroke and the ghost's pixel alignment are best-effort because the
+  test environment has no browser automation.
+- The suggestion is a hint, not an auto-send: review it before submitting. The model is instructed
+  to write in the user's voice, but it can still be wrong.
 
 ## Troubleshooting
 
-- **No bar after a turn.** Confirm the page is showing the session you expect, then check that
+- **No ghost after a turn.** Confirm the page is showing the session you expect, then check that
   `GET /plugins/next-prompt/events?session=<session-id>` returns `200` on the Host origin. The
   Host half declares `llm`, `webServer`, and `agents` as injected services and activates only
   after they are live; a `404` means the Host half is not active. Re-enable the row and refresh
@@ -128,7 +133,7 @@ route rejects it.
 - **The bundle was just installed or replaced.** Refresh the page so the browser half loads.
 - **Check enablement.** Run
   `plugin_manager set_plugin include:next-prompt enabled:true`.
-- **Prediction exists but is hidden.** The bar only shows while the draft is empty, the composer
+- **Prediction exists but is hidden.** The ghost only shows while the draft is empty, the composer
   is in its `plain` phase, and the session is idle. Clear the draft or wait for the turn to end.
 
 ## Disable and uninstall
@@ -145,7 +150,7 @@ Refresh the page afterwards.
 | File | Role |
 |---|---|
 | [`index.js`](index.js) | Host half: capture, replay, cancel/retry, SSE routes, per-session state |
-| [`client.js`](client.js) | Browser half: SSE subscription, dock row, Tab/click insertion |
+| [`client.js`](client.js) | Browser half: SSE subscription, inline ghost overlay, Tab insertion |
 | [`cordis.patch.yml`](cordis.patch.yml) | Bundle patch inserting the `next-prompt` row |
 | [`locale/en.json`](locale/en.json), [`locale/zh.json`](locale/zh.json) | Plugin Manager metadata |
 | [`icon.svg`](icon.svg) | Original icon |

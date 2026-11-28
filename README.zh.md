@@ -18,7 +18,7 @@
         ↓
 一次很短、绝大部分命中缓存的模型调用
         ↓
-SSE → 输入框下方提示条 → Tab 填入
+SSE → 输入框内淡灰 ghost → Tab 填入
 ```
 
 - **冻结请求**：监听 `llm/stream`，保存主循环最后一次真实调用的完整 `messages`、`system`、
@@ -74,9 +74,9 @@ Agent 会执行 `plugin_manager install_bundle`，需要 Full access。安装后
 
 ## 使用
 
-- 一轮回答结束后，输入框下方会出现 `Tab  <预测内容>`。
-- 输入框为空且光标在编辑器里时，按 **Tab** 填入。
-- 也可以点击预测文字填入；点 `×` 关闭。
+- 一轮回答结束后，空输入框里会出现淡灰色 ghost 文字，与宿主 placeholder 对齐。
+- 草稿为空且光标在编辑器里时，按 **Tab**，预测会作为一次普通草稿编辑插入；确认/修改后自己发送。
+- 一开始输入文字，ghost 就消失；它只在草稿为空且会话空闲时显示。
 - 只预测页面当前打开的会话；切换会话会移动订阅，关闭页面会取消正在进行的预测。
 
 ## 调参
@@ -95,24 +95,24 @@ Agent 会执行 `plugin_manager install_bundle`，需要 Full access。安装后
 
 ## 限制
 
-- 预测条渲染在输入框下方的 `conversation.composer.dock`，不是编辑器内的灰色 ghost text。
-  插件不接管 Lexical 编辑器，这是为了不破坏宿主组件的焦点与撤销行为。
+- ghost 是绝对定位的覆盖层，对齐宿主的 placeholder，不是 Lexical 编辑器里的真实节点。它只显示
+  文本，草稿一旦非空就消失；按 Tab 时通过公开的 `InputActions.insertText()` 真正写入草稿。
 - 收益依赖 provider 的 prompt cache；上面的数字来自 DeepSeek 的缓存路由。
 - 每轮会多一次「绝大部分命中缓存」的请求；没有页面在看会话时不会生成。
-- 工具调用取消已经实测，但最终「按 Tab 填入」的视觉效果在当前开发环境无法截图验证
-  （没有浏览器控制）。槽位注册、SSE 推送和 `InputActions` 公开契约已核对。
-- 预测只是提示，不会自动发送，提交前请自行确认。
+- 工具调用取消和内联 ghost 已人工验证；最终 Tab 写入和 ghost 的像素级对齐是 best-effort，
+  因为当前测试环境没有浏览器自动化。
+- 预测只是提示，不会自动发送，提交前请自行确认；指令要求用用户口吻，但模型仍可能写错。
 
 ## 排查
 
-- **一轮结束后没有提示条。** 先确认页面停留在你以为的会话，然后检查 Host 源上的
+- **一轮结束后没有 ghost。** 先确认页面停留在你以为的会话，然后检查 Host 源上的
   `GET /plugins/next-prompt/events?session=<session-id>` 是否返回 `200`。Host 半把
   `llm`、`webServer`、`agents` 声明为注入服务，等它们就绪后才激活；返回 `404` 就是 Host 半
   没有激活。重新启用插件行并刷新一次页面。
 - **刚刚安装或替换过 bundle。** 刷新页面，让浏览器半加载新的 bundle。
 - **确认启用状态。**
   `plugin_manager set_plugin include:next-prompt enabled:true`。
-- **预测存在但看不到。** 提示条只在草稿为空、Composer 处于 `plain` 阶段且会话空闲时显示。
+- **预测存在但看不到。** ghost 只在草稿为空、Composer 处于 `plain` 阶段且会话空闲时显示。
   清空草稿或等本轮结束。
 
 ## 停用与卸载
@@ -129,7 +129,7 @@ plugin_manager remove_bundle target:dsh-next-prompt
 | 文件 | 作用 |
 |---|---|
 | [`index.js`](index.js) | Host 半：捕获、重放、取消/重试、SSE 路由、按会话状态 |
-| [`client.js`](client.js) | 浏览器半：SSE 订阅、提示条、Tab/点击填入 |
+| [`client.js`](client.js) | 浏览器半：SSE 订阅、内联 ghost 覆盖层、Tab 填入 |
 | [`cordis.patch.yml`](cordis.patch.yml) | 插入 `next-prompt` 行的 bundle patch |
 | [`locale/en.json`](locale/en.json), [`locale/zh.json`](locale/zh.json) | Plugin Manager 元数据 |
 | [`icon.svg`](icon.svg) | 原创图标 |

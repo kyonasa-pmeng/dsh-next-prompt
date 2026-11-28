@@ -31,16 +31,20 @@ const HEARTBEAT_MS = 15_000;
 
 const INSTRUCTION = [
   '[Automatic next-message prediction — this is not a user message.]',
-  'Based on the conversation above, predict the single message the user is most likely to send next.',
-  'Output that message only: no explanation, no prefix, no quotes, no Markdown, and do not call any tools.',
+  "The next turn belongs to the USER. Write exactly the message the user would type next to the assistant, in the user's voice and first person.",
+  "Never write the assistant's answer, plan, or diagnostic steps.",
+  'Output one short message only: no explanation, no prefix, no quotes, no Markdown, and do not call any tools.',
   "Match the language of the user's most recent message.",
+  'Good: "好的，我先刷新页面看看。" / "OK, let me refresh the page and check."',
+  'Bad (this is the assistant speaking, not allowed): "收到，我先不急着删调试标记……" / "Got it — I will not remove the debug marker yet..."',
 ].join(' ');
 
 const STRICT_INSTRUCTION = [
   '[Automatic next-message prediction — this is not a user message.]',
-  "Predict the user's next message as plain text only.",
-  'Do not call any tools, do not explain, do not ask questions, and do not quote.',
-  'Output one short sentence in the same language as the user.',
+  "Write the USER's next message in first person, as the user would type it.",
+  "Never write the assistant's reply.",
+  'Plain text, one short message, no tools, no explanation, no quotes.',
+  "Match the language of the user's most recent message.",
 ].join(' ');
 
 /** @param {unknown} value */
