@@ -23,9 +23,11 @@ window.__ModuleLoader__.load({
       }
     `;
 
-    /** The model must never surface its native tool-call envelope as a hint. */
-    function looksLikeToolMarkup(text) {
-      return /DSML|[｜|]{2}\s*(?:calls|invoke)\b|invoke\s+name\s*=\s*["']/i.test(text);
+    /** The model must never surface tool envelopes or its own prompt as a hint. */
+    function looksLikeLeak(text) {
+      return /DSML|[｜|]{2}\s*(?:calls|invoke)\b|invoke\s+name\s*=\s*["']|\[Automatic next-message prediction|The next turn belongs to the USER|No tools are available for this call/i.test(
+        text,
+      );
     }
 
     function SuggestionGhost(props) {
@@ -50,7 +52,7 @@ window.__ModuleLoader__.load({
             if (
               typeof frame.text === 'string'
               && frame.text !== ''
-              && !looksLikeToolMarkup(frame.text)
+              && !looksLikeLeak(frame.text)
             ) {
               setSuggestion({ text: frame.text, at: frame.at });
             } else {

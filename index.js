@@ -29,6 +29,19 @@ const SUGGESTION_TTL_MS = 10 * 60 * 1000;
 const REQUEST_TTL_MS = 30 * 60 * 1000;
 const HEARTBEAT_MS = 15_000;
 
+const SUGGESTER_SYSTEM = [
+  'You are a prompt suggester inside a coding assistant.',
+  'Read the short conversation transcript and write the message the USER would send next.',
+  "Speak as the user, in first person, in the user's voice and language.",
+  "Never write the assistant's reply, a plan, or an explanation.",
+  'Never use tools. Output one short plain-text message only, with no quotes or Markdown.',
+].join(' ');
+
+const INSTRUCTION_MARKER_RE =
+  /\[Automatic next-message prediction|The next turn belongs to the USER|No tools are available for this call|Never write the assistant|Good: "|Bad \(/i;
+
+const META_REPLY_RE = /^(?:这次泄漏|修法|The fix is|The prediction instruction|预测指令|自动预判)/i;
+
 const INSTRUCTION = [
   '[Automatic next-message prediction — this is not a user message.]',
   "The next turn belongs to the USER. Write exactly the message the user would type next to the assistant, in the user's voice and first person.",
@@ -68,11 +81,28 @@ function looksLikeToolMarkup(text) {
   );
 }
 
+/** Text that must never be published, not even as a retry candidate. */
+function looksLikeBlockedText(text) {
+  const value = text.trim();
+  if (value === '') return false;
+  if (looksLikeToolMarkup(value)) return true;
+  if (INSTRUCTION_MARKER_RE.test(value)) return true;
+  return META_REPLY_RE.test(value);
+}
+
+/** A final suggestion that should not reach the composer. */
+function looksLikeLeak(text) {
+  const value = text.trim();
+  if (looksLikeBlockedText(value)) return true;
+  if (value.length >= MAX_SUGGESTION_CHARS) return true;
+  return /\*\*|(?:^|\s)[-*]\s|(?:^|\s)\d+\.\s/.test(value);
+}
+
 /** @param {string} text */
 function cleanSuggestion(text) {
   let value = text.trim();
   if (value === '') return '';
-  if (looksLikeToolMarkup(value)) return '';
+  if (looksLikeLeak(value)) return '';
   value = value.replace(/^```[a-zA-Z]*\s*/, '').replace(/\s*```$/, '');
   value = value.replace(/^["'“”‘’`]+/, '').replace(/["'“”‘’`]+$/, '');
   value = value.replace(
@@ -94,6 +124,27 @@ function textOfContent(content) {
     if (block.type === 'text' && typeof block.text === 'string' && block.text !== '') parts.push(block.text);
   }
   return parts.join('\n').trim();
+}
+
+/**
+ * A small, role-clean transcript for the fallback suggester. The full main
+ * context (assistant system prompt + long diagnostic answers) is exactly what
+ * makes the model continue as the assistant; this keeps only the last few
+ * user/assistant texts.
+ *
+ * @param {{ messages: readonly any[], provider: string, model: string }} request
+ * @param {{ text: string }} assistant
+ */
+function buildCompactTranscript(request, assistant) {
+  const lines = [];
+  for (const message of request.messages) {
+    if (message.role !== 'user' && message.role !== 'assistant') continue;
+    const text = textOfContent(Array.isArray(message.content) ? message.content : []);
+    if (text === '') continue;
+    lines.push(`${message.role === 'user' ? 'USER' : 'ASSISTANT'}: ${text.slice(0, 1200)}`);
+  }
+  if (assistant.text !== '') lines.push(`ASSISTANT: ${assistant.text.slice(0, 1200)}`);
+  return lines.slice(-8).join('\n\n');
 }
 
 /**
@@ -254,9 +305,9 @@ export function apply(ctx) {
           case 'text-delta':
             if (typeof chunk.text === 'string') {
               text += chunk.text;
-              if (looksLikeToolMarkup(text)) {
+              if (looksLikeBlockedText(text)) {
                 toolCall = true;
-                controller.abort(new Error('next-prompt: leaked tool markup'));
+                controller.abort(new Error('next-prompt: blocked prediction text'));
               }
             }
             break;
@@ -312,13 +363,15 @@ export function apply(ctx) {
   }
 
   /**
-   * Build the replay request and run the attempt ladder.
+   * Cached first try: replay the exact main-agent request (tools included) so
+   * the provider prompt cache still hits.
+   *
    * @param {ReturnType<typeof snapshotRequest>} request
    * @param {{ id: string, text: string }} assistant
    * @param {AbortSignal} outer
    * @returns {Promise<{ text: string, usage?: any }>}
    */
-  async function predict(request, assistant, outer) {
+  async function cachedPrediction(request, assistant, outer) {
     const messages = request.messages.slice();
     const tail = messages[messages.length - 1];
     const alreadyThere = isRecord(tail) && tail.role === 'assistant' && tail.id === assistant.id;
@@ -370,6 +423,63 @@ export function apply(ctx) {
 
       return { text: '', usage: undefined };
     }
+    return { text: '', usage: undefined };
+  }
+
+  /**
+   * Role-clean fallback: a separate, tool-free call with a dedicated
+   * suggester system prompt and a short transcript. It cannot continue the
+   * main assistant's identity or call a tool.
+   *
+   * @param {ReturnType<typeof snapshotRequest>} request
+   * @param {{ id: string, text: string }} assistant
+   * @param {AbortSignal} outer
+   */
+  async function compactPrediction(request, assistant, outer) {
+    const transcript = buildCompactTranscript(request, assistant);
+    if (transcript === '') return { text: '', usage: undefined };
+    const messages = [
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `Conversation so far:\n\n${transcript}\n\nWrite the user's next message. Output only that message.`,
+          },
+        ],
+      },
+    ];
+    const compact = {
+      provider: request.provider,
+      model: request.model,
+      system: SUGGESTER_SYSTEM,
+      messages,
+      tools: undefined,
+      toolHistory: undefined,
+      at: Date.now(),
+    };
+    let result = await attempt(compact, messages, 'none', 'off', outer);
+    if (result.error && !outer.aborted) {
+      result = await attempt(compact, messages, 'none', undefined, outer);
+    }
+    if (result.error || result.toolCall) return { text: '', usage: undefined };
+    return { text: result.text, usage: result.usage };
+  }
+
+  /**
+   * Cached attempt first; when it produces a tool call, leaked markup, or the
+   * assistant's own analysis, fall back to the compact role-clean suggester.
+   *
+   * @param {ReturnType<typeof snapshotRequest>} request
+   * @param {{ id: string, text: string }} assistant
+   * @param {AbortSignal} outer
+   */
+  async function predict(request, assistant, outer) {
+    const cached = await cachedPrediction(request, assistant, outer);
+    if (cached.text !== '' && !looksLikeLeak(cached.text)) return cached;
+    if (outer.aborted) return { text: '', usage: undefined };
+    const compact = await compactPrediction(request, assistant, outer);
+    if (compact.text !== '' && !looksLikeLeak(compact.text)) return compact;
     return { text: '', usage: undefined };
   }
 

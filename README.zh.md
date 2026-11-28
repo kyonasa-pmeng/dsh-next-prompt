@@ -29,6 +29,10 @@ SSE → 输入框内淡灰 ghost → Tab 填入
   一旦检测到任何工具调用，立刻丢掉 tools、用更严格的「不许用工具、只写用户口吻」指令重试。
   provider 以文本形式泄漏的原生工具调用标记（如 DeepSeek 的 `<｜｜DSML｜｜ ...>` token）
   也按同样方式取消，并在最终文本里过滤掉。
+- **角色干净的兜底**：完整重放仍带着主 assistant 的身份和长回答，模型偶尔会继续写 assistant
+  的分析。如果结果含工具标记、预测指令标记或明显的 assistant 元分析，会再发一次**不带 tools**
+  的小请求：专用「prompt suggester」system prompt + 最近几轮的精简 transcript。它无法调用工具，
+  也不继承主 assistant 的身份；代价是这一次没有大前缀缓存。
 - **SSE 推送**：只推给正在看这个会话的页面；没人看就不发预测请求。
 - **Tab 填入**：页面端把预测渲染成输入框内的内联 ghost，并通过 Composer 公开的
   `inputActions.insertText()` 写入，是一次可撤销的草稿编辑。
@@ -100,7 +104,8 @@ Agent 会执行 `plugin_manager install_bundle`，需要 Full access。安装后
 - ghost 是绝对定位的覆盖层，对齐宿主的 placeholder，不是 Lexical 编辑器里的真实节点。它只显示
   文本，草稿一旦非空就消失；按 Tab 时通过公开的 `InputActions.insertText()` 真正写入草稿。
 - 收益依赖 provider 的 prompt cache；上面的数字来自 DeepSeek 的缓存路由。
-- 每轮会多一次「绝大部分命中缓存」的请求；没有页面在看会话时不会生成。
+- 每轮会多一次「绝大部分命中缓存」的请求；没有页面在看会话时不会生成。如果缓存结果被判定无效，
+  角色干净的兜底是一次很小的无缓存请求；两次都失败则不显示 ghost，而不是显示错误内容。
 - 工具调用取消和内联 ghost 已人工验证；最终 Tab 写入和 ghost 的像素级对齐是 best-effort，
   因为当前测试环境没有浏览器自动化。
 - 预测只是提示，不会自动发送，提交前请自行确认；指令要求用用户口吻，但模型仍可能写错。

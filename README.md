@@ -33,6 +33,12 @@ SSE → inline ghost in the empty composer → Tab fills the draft
   the prediction is retried **without tools** and with a stricter "no tools, user voice only"
   instruction. Raw provider tool-call envelopes leaked as text (for example DeepSeek's
   `<｜｜DSML｜｜ ...>` tokens) are treated the same way and are also filtered from the final text.
+- **Role-clean fallback.** The cached replay still carries the main assistant's identity and long
+  answers, so it can occasionally continue the assistant's own analysis. If the result contains
+  tool markup, instruction markers, or assistant-style meta text, a second tool-free call runs
+  with a dedicated "prompt suggester" system prompt and a compact transcript of the last few
+  turns. This fallback cannot call tools or inherit the assistant's identity; it is a small
+  request without the large cached prefix.
 - **Broadcast over SSE.** The suggestion is pushed to the page that is actually viewing the
   session. No viewer means no prediction request.
 - **Tab to fill.** The client renders the prediction as inline ghost text and inserts it through
@@ -118,7 +124,8 @@ route rejects it.
 - The win depends on provider prompt caching. The numbers above are from DeepSeek's cached
   Anthropic-compatible route.
 - Each turn costs one extra, mostly-cached request. Nothing is generated when no page is viewing
-  the session.
+  the session. If the cached result is rejected, the role-clean fallback is a small but uncached
+  request; if both attempts fail the guards, no ghost is shown rather than a bad one.
 - Tool-call cancellation and the inline ghost were verified manually in the development
   environment; the final Tab keystroke and the ghost's pixel alignment are best-effort because the
   test environment has no browser automation.
