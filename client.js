@@ -23,6 +23,11 @@ window.__ModuleLoader__.load({
       }
     `;
 
+    /** The model must never surface its native tool-call envelope as a hint. */
+    function looksLikeToolMarkup(text) {
+      return /DSML|[｜|]{2}\s*(?:calls|invoke)\b|invoke\s+name\s*=\s*["']/i.test(text);
+    }
+
     function SuggestionGhost(props) {
       const { sessionId, inputActions, useInput, useSessionStatus } = props;
       const draft = useInput((state) => state?.draft) ?? '';
@@ -42,7 +47,11 @@ window.__ModuleLoader__.load({
           try {
             const frame = JSON.parse(event.data);
             if (frame === null || typeof frame !== 'object' || frame.sessionId !== sessionId) return;
-            if (typeof frame.text === 'string' && frame.text !== '') {
+            if (
+              typeof frame.text === 'string'
+              && frame.text !== ''
+              && !looksLikeToolMarkup(frame.text)
+            ) {
               setSuggestion({ text: frame.text, at: frame.at });
             } else {
               setSuggestion(null);

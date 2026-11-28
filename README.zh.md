@@ -26,10 +26,11 @@ SSE → 输入框内淡灰 ghost → Tab 填入
 - **轮次边界预测**：在 `agent/turn-stopping` 时原样重放，只在末尾追加最终 assistant 回答和
   「预测用户下一句」的指令，因此前缀全部可命中缓存。
 - **工具调用即取消**：流里出现第一个 tool-call chunk 就 abort；用同样的前缀和更严格的指令
-  重试一次，仍要调用工具则去掉 tools 再试。
+  重试一次，仍要调用工具则去掉 tools 再试。provider 以文本形式泄漏的原生工具调用标记
+  （如 DeepSeek 的 `<｜｜DSML｜｜ ...>` token）也按同样方式取消，并在最终文本里过滤掉。
 - **SSE 推送**：只推给正在看这个会话的页面；没人看就不发预测请求。
-- **Tab 填入**：页面端调用 Composer 公开的 `inputActions.insertText()`，是一次可撤销的编辑。
-  也可以点击预测文字填入，或按 `×` 关闭。
+- **Tab 填入**：页面端把预测渲染成输入框内的内联 ghost，并通过 Composer 公开的
+  `inputActions.insertText()` 写入，是一次可撤销的草稿编辑。
 
 ## 实测数据
 

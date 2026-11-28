@@ -52,10 +52,25 @@ function isRecord(value) {
   return typeof value === 'object' && value !== null;
 }
 
+/**
+ * Some providers leak their native tool-call envelope as ordinary text when
+ * the model starts a tool call inside a speculative stream. Treat that as a
+ * tool-call attempt so the retry ladder can cancel it and fall back to a
+ * text-only call.
+ *
+ * @param {string} text
+ */
+function looksLikeToolMarkup(text) {
+  return /DSML|[｜|]{2}\s*(?:calls|invoke)\b|invoke\s+name\s*=\s*["']|tool[▁_ ]?calls\s*[｜|]{2}/i.test(
+    text,
+  );
+}
+
 /** @param {string} text */
 function cleanSuggestion(text) {
   let value = text.trim();
   if (value === '') return '';
+  if (looksLikeToolMarkup(value)) return '';
   value = value.replace(/^```[a-zA-Z]*\s*/, '').replace(/\s*```$/, '');
   value = value.replace(/^["'“”‘’`]+/, '').replace(/["'“”‘’`]+$/, '');
   value = value.replace(
@@ -235,7 +250,13 @@ export function apply(ctx) {
         if (!isRecord(chunk)) continue;
         switch (chunk.type) {
           case 'text-delta':
-            if (typeof chunk.text === 'string') text += chunk.text;
+            if (typeof chunk.text === 'string') {
+              text += chunk.text;
+              if (looksLikeToolMarkup(text)) {
+                toolCall = true;
+                controller.abort(new Error('next-prompt: leaked tool markup'));
+              }
+            }
             break;
           case 'block-start':
             if (chunk.blockType === 'tool-call') {
@@ -277,9 +298,15 @@ export function apply(ctx) {
       ownOptions.delete(options);
     }
 
+    const cleaned = cleanSuggestion(text);
+    if (!toolCall && cleaned === '' && text.trim() !== '') {
+      // Unusable output (leaked markup or only formatting): retry through the
+      // same tool-call ladder instead of publishing a blank or raw suggestion.
+      toolCall = true;
+    }
     if (toolCall) return { text: '', toolCall: true, error: false, usage };
     if (failed || outer.aborted) return { text: '', toolCall: false, error: !outer.aborted, usage };
-    return { text: cleanSuggestion(text), toolCall: false, error: false, usage };
+    return { text: cleaned, toolCall: false, error: false, usage };
   }
 
   /**

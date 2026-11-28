@@ -30,11 +30,13 @@ SSE → inline ghost in the empty composer → Tab fills the draft
   instruction appended. Only the suffix is new input.
 - **Cancel on tool calls.** If the speculative stream starts a tool call, it is aborted at the
   first tool-call chunk. The prediction is retried with the same cached prefix and a stricter
-  instruction, then (as a last resort) without tools.
+  instruction, then (as a last resort) without tools. Raw provider tool-call envelopes leaked as
+  text (for example DeepSeek's `<｜｜DSML｜｜ ...>` tokens) are treated the same way and are also
+  filtered from the final text.
 - **Broadcast over SSE.** The suggestion is pushed to the page that is actually viewing the
   session. No viewer means no prediction request.
-- **Tab to fill.** The client uses the composer's public `inputActions.insertText()` API, so the
-  inserted text is one undoable edit. Click the text or press Tab; dismiss with `×`.
+- **Tab to fill.** The client renders the prediction as inline ghost text and inserts it through
+  the composer's public `inputActions.insertText()` API, so it is one undoable draft edit.
 
 ## Measured behaviour
 
