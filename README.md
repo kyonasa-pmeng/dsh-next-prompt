@@ -29,10 +29,10 @@ SSE → inline ghost in the empty composer → Tab fills the draft
   unchanged, with the final assistant answer and a small "predict the user's next message"
   instruction appended. Only the suffix is new input.
 - **Cancel on tool calls.** If the speculative stream starts a tool call, it is aborted at the
-  first tool-call chunk. The prediction is retried with the same cached prefix and a stricter
-  instruction, then (as a last resort) without tools. Raw provider tool-call envelopes leaked as
-  text (for example DeepSeek's `<｜｜DSML｜｜ ...>` tokens) are treated the same way and are also
-  filtered from the final text.
+  first tool-call chunk. The first attempt keeps the tools (and the cache); on any tool attempt
+  the prediction is retried **without tools** and with a stricter "no tools, user voice only"
+  instruction. Raw provider tool-call envelopes leaked as text (for example DeepSeek's
+  `<｜｜DSML｜｜ ...>` tokens) are treated the same way and are also filtered from the final text.
 - **Broadcast over SSE.** The suggestion is pushed to the page that is actually viewing the
   session. No viewer means no prediction request.
 - **Tab to fill.** The client renders the prediction as inline ghost text and inserts it through
