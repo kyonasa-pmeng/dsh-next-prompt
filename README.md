@@ -28,17 +28,11 @@ SSE → inline ghost in the empty composer → Tab fills the draft
 - **Predict at the turn boundary.** On `agent/turn-stopping`, the snapshot is replayed once,
   unchanged, with the final assistant answer and a small "predict the user's next message"
   instruction appended. Only the suffix is new input.
-- **Cancel on tool calls.** If the speculative stream starts a tool call, it is aborted at the
-  first tool-call chunk. The first attempt keeps the tools (and the cache); on any tool attempt
-  the prediction is retried **without tools** and with a stricter "no tools, user voice only"
-  instruction. Raw provider tool-call envelopes leaked as text (for example DeepSeek's
-  `<｜｜DSML｜｜ ...>` tokens) are treated the same way and are also filtered from the final text.
-- **Role-clean fallback.** The cached replay still carries the main assistant's identity and long
-  answers, so it can occasionally continue the assistant's own analysis. If the result contains
-  tool markup, instruction markers, or assistant-style meta text, a second tool-free call runs
-  with a dedicated "prompt suggester" system prompt and a compact transcript of the last few
-  turns. This fallback cannot call tools or inherit the assistant's identity; it is a small
-  request without the large cached prefix.
+- **Cancel and retry the same input.** A tool attempt, leaked tool envelope, instruction echo, or
+  assistant-style meta text cancels the stream. The plugin retries the exact same request — same
+  system, tools, messages, and instruction — once. It never drops tools, swaps the system prompt,
+  or sends a compact fallback: a missed suggestion is preferred over a cache miss. If the retry is
+  also rejected, no ghost is shown.
 - **Broadcast over SSE.** The suggestion is pushed to the page that is actually viewing the
   session. No viewer means no prediction request.
 - **Tab to fill.** The client renders the prediction as inline ghost text and inserts it through
@@ -124,8 +118,8 @@ route rejects it.
 - The win depends on provider prompt caching. The numbers above are from DeepSeek's cached
   Anthropic-compatible route.
 - Each turn costs one extra, mostly-cached request. Nothing is generated when no page is viewing
-  the session. If the cached result is rejected, the role-clean fallback is a small but uncached
-  request; if both attempts fail the guards, no ghost is shown rather than a bad one.
+  the session. If both identical attempts fail the guards, no ghost is shown; the plugin does not
+  change the prompt prefix to rescue a prediction.
 - Tool-call cancellation and the inline ghost were verified manually in the development
   environment; the final Tab keystroke and the ghost's pixel alignment are best-effort because the
   test environment has no browser automation.

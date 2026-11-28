@@ -24,18 +24,10 @@ export const inject = ['llm', 'webServer', 'agents'];
 const ROUTE_PREFIX = '/plugins/next-prompt';
 const MAX_SUGGESTION_CHARS = 240;
 const MAX_OUTPUT_TOKENS = 128;
-const MAX_ATTEMPTS = 4;
+const MAX_ATTEMPTS = 2;
 const SUGGESTION_TTL_MS = 10 * 60 * 1000;
 const REQUEST_TTL_MS = 30 * 60 * 1000;
 const HEARTBEAT_MS = 15_000;
-
-const SUGGESTER_SYSTEM = [
-  'You are a prompt suggester inside a coding assistant.',
-  'Read the short conversation transcript and write the message the USER would send next.',
-  "Speak as the user, in first person, in the user's voice and language.",
-  "Never write the assistant's reply, a plan, or an explanation.",
-  'Never use tools. Output one short plain-text message only, with no quotes or Markdown.',
-].join(' ');
 
 const INSTRUCTION_MARKER_RE =
   /\[Automatic next-message prediction|The next turn belongs to the USER|No tools are available for this call|Never write the assistant|Good: "|Bad \(/i;
@@ -51,15 +43,6 @@ const INSTRUCTION = [
   "Match the language of the user's most recent message.",
   'Good: "好的，我先刷新页面看看。" / "OK, let me refresh the page and check."',
   'Bad (this is the assistant speaking, not allowed): "收到，我先不急着删调试标记……" / "Got it — I will not remove the debug marker yet..."',
-].join(' ');
-
-const STRICT_INSTRUCTION = [
-  '[Automatic next-message prediction — this is not a user message.]',
-  'No tools are available for this call. Do not attempt to call or describe one.',
-  "Write the USER's next message in first person, as the user would type it.",
-  "Never write the assistant's reply.",
-  'Plain text, one short message, no explanation, no quotes.',
-  "Match the language of the user's most recent message.",
 ].join(' ');
 
 /** @param {unknown} value */
@@ -124,27 +107,6 @@ function textOfContent(content) {
     if (block.type === 'text' && typeof block.text === 'string' && block.text !== '') parts.push(block.text);
   }
   return parts.join('\n').trim();
-}
-
-/**
- * A small, role-clean transcript for the fallback suggester. The full main
- * context (assistant system prompt + long diagnostic answers) is exactly what
- * makes the model continue as the assistant; this keeps only the last few
- * user/assistant texts.
- *
- * @param {{ messages: readonly any[], provider: string, model: string }} request
- * @param {{ text: string }} assistant
- */
-function buildCompactTranscript(request, assistant) {
-  const lines = [];
-  for (const message of request.messages) {
-    if (message.role !== 'user' && message.role !== 'assistant') continue;
-    const text = textOfContent(Array.isArray(message.content) ? message.content : []);
-    if (text === '') continue;
-    lines.push(`${message.role === 'user' ? 'USER' : 'ASSISTANT'}: ${text.slice(0, 1200)}`);
-  }
-  if (assistant.text !== '') lines.push(`ASSISTANT: ${assistant.text.slice(0, 1200)}`);
-  return lines.slice(-8).join('\n\n');
 }
 
 /**
@@ -363,15 +325,17 @@ export function apply(ctx) {
   }
 
   /**
-   * Cached first try: replay the exact main-agent request (tools included) so
-   * the provider prompt cache still hits.
+   * Replay the exact main-agent request, tools included. A tool attempt or an
+   * unusable output is cancelled and retried with byte-identical input — same
+   * system, tools, messages, and instruction. No fallback may change the prompt
+   * prefix: a missed suggestion is preferable to a cache miss.
    *
    * @param {ReturnType<typeof snapshotRequest>} request
    * @param {{ id: string, text: string }} assistant
    * @param {AbortSignal} outer
    * @returns {Promise<{ text: string, usage?: any }>}
    */
-  async function cachedPrediction(request, assistant, outer) {
+  async function predict(request, assistant, outer) {
     const messages = request.messages.slice();
     const tail = messages[messages.length - 1];
     const alreadyThere = isRecord(tail) && tail.role === 'assistant' && tail.id === assistant.id;
@@ -384,102 +348,27 @@ export function apply(ctx) {
       });
     }
 
-    const instruction = (strict) => ({
+    const instruction = {
       role: 'user',
-      content: [{ type: 'text', text: strict ? STRICT_INSTRUCTION : INSTRUCTION }],
-    });
-
-    let toolsMode = /** @type {'same' | 'none'} */ ('same');
+      content: [{ type: 'text', text: INSTRUCTION }],
+    };
     let effort = 'off';
-    let strict = false;
 
     for (let attemptIndex = 0; attemptIndex < MAX_ATTEMPTS; attemptIndex += 1) {
       if (outer.aborted) return { text: '', usage: undefined };
-      const result = await attempt(request, [...messages, instruction(strict)], toolsMode, effort, outer);
+      const result = await attempt(request, [...messages, instruction], 'same', effort, outer);
       if (outer.aborted) return { text: '', usage: undefined };
 
-      if (result.text !== '' && !result.toolCall) return { text: result.text, usage: result.usage };
-
-      if (result.toolCall) {
-        // Any tool attempt (structured chunk or leaked native markup) cancels
-        // immediately. The cached first attempt is enough; the retry drops
-        // tools entirely so the model has nothing to call.
-        if (toolsMode === 'same') {
-          toolsMode = 'none';
-          strict = true;
-          continue;
-        }
-        return { text: '', usage: undefined };
+      if (result.error && effort !== undefined) {
+        // Output-parameter fallback only; the prompt prefix is unchanged.
+        effort = undefined;
+        continue;
       }
-
-      if (result.error) {
-        // Some routes have no `off` effort; retry without an explicit effort.
-        if (effort !== undefined) {
-          effort = undefined;
-          continue;
-        }
-        return { text: '', usage: undefined };
+      if (result.toolCall || result.error) continue;
+      if (result.text !== '' && !looksLikeLeak(result.text)) {
+        return { text: result.text, usage: result.usage };
       }
-
-      return { text: '', usage: undefined };
     }
-    return { text: '', usage: undefined };
-  }
-
-  /**
-   * Role-clean fallback: a separate, tool-free call with a dedicated
-   * suggester system prompt and a short transcript. It cannot continue the
-   * main assistant's identity or call a tool.
-   *
-   * @param {ReturnType<typeof snapshotRequest>} request
-   * @param {{ id: string, text: string }} assistant
-   * @param {AbortSignal} outer
-   */
-  async function compactPrediction(request, assistant, outer) {
-    const transcript = buildCompactTranscript(request, assistant);
-    if (transcript === '') return { text: '', usage: undefined };
-    const messages = [
-      {
-        role: 'user',
-        content: [
-          {
-            type: 'text',
-            text: `Conversation so far:\n\n${transcript}\n\nWrite the user's next message. Output only that message.`,
-          },
-        ],
-      },
-    ];
-    const compact = {
-      provider: request.provider,
-      model: request.model,
-      system: SUGGESTER_SYSTEM,
-      messages,
-      tools: undefined,
-      toolHistory: undefined,
-      at: Date.now(),
-    };
-    let result = await attempt(compact, messages, 'none', 'off', outer);
-    if (result.error && !outer.aborted) {
-      result = await attempt(compact, messages, 'none', undefined, outer);
-    }
-    if (result.error || result.toolCall) return { text: '', usage: undefined };
-    return { text: result.text, usage: result.usage };
-  }
-
-  /**
-   * Cached attempt first; when it produces a tool call, leaked markup, or the
-   * assistant's own analysis, fall back to the compact role-clean suggester.
-   *
-   * @param {ReturnType<typeof snapshotRequest>} request
-   * @param {{ id: string, text: string }} assistant
-   * @param {AbortSignal} outer
-   */
-  async function predict(request, assistant, outer) {
-    const cached = await cachedPrediction(request, assistant, outer);
-    if (cached.text !== '' && !looksLikeLeak(cached.text)) return cached;
-    if (outer.aborted) return { text: '', usage: undefined };
-    const compact = await compactPrediction(request, assistant, outer);
-    if (compact.text !== '' && !looksLikeLeak(compact.text)) return compact;
     return { text: '', usage: undefined };
   }
 
