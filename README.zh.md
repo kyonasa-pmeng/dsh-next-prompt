@@ -103,6 +103,18 @@ Agent 会执行 `plugin_manager install_bundle`，需要 Full access。安装后
   （没有浏览器控制）。槽位注册、SSE 推送和 `InputActions` 公开契约已核对。
 - 预测只是提示，不会自动发送，提交前请自行确认。
 
+## 排查
+
+- **一轮结束后没有提示条。** 先确认页面停留在你以为的会话，然后检查 Host 源上的
+  `GET /plugins/next-prompt/events?session=<session-id>` 是否返回 `200`。Host 半把
+  `llm`、`webServer`、`agents` 声明为注入服务，等它们就绪后才激活；返回 `404` 就是 Host 半
+  没有激活。重新启用插件行并刷新一次页面。
+- **刚刚安装或替换过 bundle。** 刷新页面，让浏览器半加载新的 bundle。
+- **确认启用状态。**
+  `plugin_manager set_plugin include:next-prompt enabled:true`。
+- **预测存在但看不到。** 提示条只在草稿为空、Composer 处于 `plain` 阶段且会话空闲时显示。
+  清空草稿或等本轮结束。
+
 ## 停用与卸载
 
 ```text

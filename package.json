@@ -1,6 +1,6 @@
 {
   "name": "dsh-next-prompt",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Speculative next-message prediction for DeepSeek Harness that reuses the cached request prefix and fills the suggestion on Tab.",
   "type": "module",

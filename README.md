@@ -118,6 +118,19 @@ route rejects it.
   documented `InputActions` contract were verified.
 - The suggestion is a hint, not an auto-send: review it before submitting.
 
+## Troubleshooting
+
+- **No bar after a turn.** Confirm the page is showing the session you expect, then check that
+  `GET /plugins/next-prompt/events?session=<session-id>` returns `200` on the Host origin. The
+  Host half declares `llm`, `webServer`, and `agents` as injected services and activates only
+  after they are live; a `404` means the Host half is not active. Re-enable the row and refresh
+  the page once.
+- **The bundle was just installed or replaced.** Refresh the page so the browser half loads.
+- **Check enablement.** Run
+  `plugin_manager set_plugin include:next-prompt enabled:true`.
+- **Prediction exists but is hidden.** The bar only shows while the draft is empty, the composer
+  is in its `plain` phase, and the session is idle. Clear the draft or wait for the turn to end.
+
 ## Disable and uninstall
 
 ```text

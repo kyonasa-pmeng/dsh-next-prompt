@@ -16,6 +16,11 @@
  * spends a prediction request.
  */
 
+// The plugin is inert until every service it needs is live. Declaring them
+// here makes Cordis defer activation across startup ordering instead of
+// letting apply() observe an undefined `webServer` and return for good.
+export const inject = ['llm', 'webServer', 'agents'];
+
 const ROUTE_PREFIX = '/plugins/next-prompt';
 const MAX_SUGGESTION_CHARS = 240;
 const MAX_OUTPUT_TOKENS = 128;
@@ -131,10 +136,9 @@ function trusted(req) {
 }
 
 export function apply(ctx) {
-  const llm = ctx.get('llm');
-  const webServer = ctx.get('webServer');
-  const agents = ctx.get('agents');
-  if (llm === undefined || webServer === undefined || agents === undefined) return;
+  const llm = ctx.llm;
+  const webServer = ctx.webServer;
+  const agents = ctx.agents;
 
   /** @type {Map<string, ReturnType<typeof snapshotRequest>>} */
   const lastRequest = new Map();
