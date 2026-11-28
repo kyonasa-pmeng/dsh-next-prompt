@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Next prompt",
+    "description": "Predicts your next message after each turn, reusing the cached request prefix. Press Tab to fill it."
+  }
+}

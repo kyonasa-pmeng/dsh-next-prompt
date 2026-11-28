@@ -1,0 +1,27 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: |
+          node --check index.js
+          node --check client.js
+      - name: Validate manifests and locales
+        run: |
+          node -e "const fs=require('fs'); for (const f of ['package.json','locale/en.json','locale/zh.json']) JSON.parse(fs.readFileSync(f,'utf8')); console.log('json ok')"
+      - name: Validate icon
+        run: |
+          python3 -c "import xml.etree.ElementTree as ET; ET.parse('icon.svg'); print('icon ok')"
